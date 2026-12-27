@@ -77,13 +77,21 @@ async function pull(){
   if(!d || typeof d.docs !== 'object' || !d.docs) throw fail('broken'); /* nie überschreiben, was wir nicht verstehen */
   return {docs:d.docs, sha:j.sha};
 }
+/* Das Wochen-Review liegt in einer eigenen Datei. Fehlt sie oder ist sie kaputt, läuft alles andere normal weiter. */
+async function pullReview(){
+  try{
+    const r = await gh('/contents/review.json', {headers:{Accept:'application/vnd.github.raw+json'}}); if(!r.ok) return {};
+    const b = await r.json(), t = Date.parse(b.generatedAt); if(!(t < Date.now()+864e5) || !Array.isArray(b.targets)) return {};
+    b.targets = b.targets.filter(x => x && typeof x === 'object'); return {'reviews/latest':{b, t}};
+  }catch(e){ return {}; }
+}
 const sched = ms => { if(key){ clearTimeout(syncT); syncT = setTimeout(doSync, ms); } };
 async function doSync(){
   if(!key) return; if(syncing){ again = true; return; } syncing = true; again = false; clearTimeout(syncT); let next = 0;
   try{
     for(let n = 0; ; n++){
       if(n > 5) throw fail('server');
-      const r = await pull(); if(merge(r.docs)) onData();
+      const r = await pull(); if(merge(r.docs)) onData(); if(!n && merge(await pullReview())) onData();
       if(!Object.keys(docs).some(p => !r.docs[p] || r.docs[p].t < docs[p].t)) break;
       const was = changes, all = Object.assign({}, r.docs, docs), body = {message:'Training gesichert', content:b64(JSON.stringify({v:1, docs:all}))}; if(r.sha) body.sha = r.sha;
       const w = await gh('/contents/'+FILE, {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
@@ -146,7 +154,7 @@ function target(id, gym, reps, mood){
   const gap = ago(h.date), last = {text:setsT(h.sets, bw), date:h.date}, r = (k, n, why) => ({kg:k, reps:Math.max(1, n), why, last});
   if(gap > 21) return bw ? r(kg, Math.max(lo, first-2), 'Länger her, steig locker ein.') : r(Math.max(2.5, Math.round(kg*.9/2.5)*2.5), Math.min(hi, first), 'Länger her, steig leichter ein.');
   if(mood === 'stress' || mood === 'muede') return r(kg, Math.min(hi, first), 'Heute einfach halten.');
-  const rv = S.review && (S.review.targets||[]).find(t => canon(t.exId) === id);
+  const rv = S.review && (S.review.targets||[]).find(t => canon(t.exId) === id && (!t.gym || t.gym === gym));
   if(rv && num(rv.kg) && num(rv.reps) && Date.parse(S.review.generatedAt) > (h.ts||0) && Math.abs(rv.kg-kg) <= kg*.15) return r(num(rv.kg), num(rv.reps), 'Aus deinem Wochen-Review.');
   const full = top.length > 1 && top.length === h.sets.length && top.every(s => num(s.reps) >= hi);
   if(full || (h.feel === 'leicht' && first >= hi-1)) return r(step(id, gym, kg), Math.max(lo, hi-3), 'Zeit für mehr Gewicht.');
